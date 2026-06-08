@@ -149,6 +149,8 @@ def _get_backend() -> str:
     keys manually without running setup.
     """
     configured = (_load_web_config().get("backend") or "").lower().strip()
+    # Deliberately exclude ``basic`` here: it is extract-only and should be
+    # selected via ``web.extract_backend`` so web_search never routes into it.
     if configured in {"parallel", "firecrawl", "tavily", "exa", "searxng", "brave-free", "ddgs", "xai"}:
         return configured
 
@@ -206,6 +208,9 @@ def _get_capability_backend(capability: str) -> str:
     """
     cfg = _load_web_config()
     specific = (cfg.get(f"{capability}_backend") or "").lower().strip()
+    if specific == "basic" and capability != "extract":
+        # ``basic`` is a no-key HTML extractor, not a search backend.
+        specific = ""
     if specific and _is_backend_available(specific):
         return specific
     return _get_backend()
@@ -221,6 +226,8 @@ def _is_backend_available(backend: str) -> bool:
         return check_firecrawl_api_key()
     if backend == "tavily":
         return _has_env("TAVILY_API_KEY")
+    if backend == "basic":
+        return True
     if backend == "searxng":
         return _has_env("SEARXNG_URL")
     if backend == "brave-free":

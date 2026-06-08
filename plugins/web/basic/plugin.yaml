@@ -1,0 +1,7 @@
+name: web-basic
+version: 1.0.0
+description: "Basic no-key web content extraction fallback for normal HTML/text pages. Extract-only; pair with any search backend."
+author: NousResearch
+kind: backend
+provides_web_providers:
+  - basic

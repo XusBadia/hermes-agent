@@ -157,6 +157,20 @@ class TestPerCapabilityBackendSelection:
         monkeypatch.setenv("EXA_API_KEY", "test-key")
         assert web_tools._get_extract_backend() == "exa"
 
+    def test_basic_extract_backend_is_extract_only(self, monkeypatch):
+        """`basic` can satisfy web_extract, but must never route web_search."""
+        from tools import web_tools
+
+        monkeypatch.setattr(web_tools, "_load_web_config", lambda: {
+            "backend": "",
+            "search_backend": "basic",
+            "extract_backend": "basic",
+        })
+        monkeypatch.setattr(web_tools, "_get_backend", lambda: "searxng")
+
+        assert web_tools._get_extract_backend() == "basic"
+        assert web_tools._get_search_backend() == "searxng"
+
     def test_falls_back_to_generic_backend_when_search_backend_empty(self, monkeypatch):
         from tools import web_tools
 
@@ -310,6 +324,68 @@ class TestUnconfiguredErrorEnvelopeParity:
         assert "FIRECRAWL_API_KEY" in result["error"]
         # No per-result burying
         assert "results" not in result
+
+
+class TestBasicExtractProvider:
+    """Regression coverage for the no-key extract-only ``basic`` backend."""
+
+    def test_web_extract_tool_dispatches_to_basic_provider(self, monkeypatch):
+        import asyncio
+        import json
+        from agent import web_search_registry
+        from plugins.web.basic import provider as basic_provider
+        from plugins.web.basic.provider import BasicWebExtractProvider
+        from tools import web_tools
+
+        class FakeResponse:
+            status_code = 200
+            headers = {"content-type": "text/html; charset=utf-8"}
+            url = "https://example.test/page"
+            text = """
+            <html><head><title>Example Title</title><script>bad()</script></head>
+            <body><h1>Hello</h1><p>Useful content.</p></body></html>
+            """
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def get(self, url, follow_redirects=False):
+                return FakeResponse()
+
+        async def always_safe(url):
+            return True
+
+        web_search_registry._reset_for_tests()
+        web_search_registry.register_provider(BasicWebExtractProvider())
+        monkeypatch.setattr(web_tools, "_ensure_web_plugins_loaded", lambda: None)
+        monkeypatch.setattr(web_tools, "_load_web_config", lambda: {"extract_backend": "basic"})
+        monkeypatch.setattr(web_tools, "async_is_safe_url", always_safe)
+        monkeypatch.setattr(basic_provider, "is_safe_url", lambda url: True)
+        monkeypatch.setattr(basic_provider, "check_website_access", lambda url: None)
+        monkeypatch.setattr(basic_provider.httpx, "Client", FakeClient)
+
+        try:
+            result = json.loads(asyncio.run(
+                web_tools.web_extract_tool(
+                    ["https://example.test/page"],
+                    use_llm_processing=False,
+                )
+            ))
+        finally:
+            web_search_registry._reset_for_tests()
+
+        first = result["results"][0]
+        assert first["title"] == "Example Title"
+        assert "Hello" in first["content"]
+        assert "Useful content." in first["content"]
+        assert "bad()" not in first["content"]
 
 
 class TestDispatchersTriggerPluginDiscovery:
